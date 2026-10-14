@@ -99,7 +99,9 @@ function updatePage(res){
     }
 }
 
-const apiURL="http://127.0.0.1:3000/contest";
+const testURL="http://127.0.0.1:3000/contest";
+const apiURL="https://trexoycbvrfivjkwreea.supabase.co/functions/v1/contest";
+
 fetch(apiURL,{
     method:"POST",
     headers: {

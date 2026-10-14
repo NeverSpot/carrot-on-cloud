@@ -10,10 +10,13 @@ const pool = mysql.createPool({
 });
 
 
-// 🔥 HARD PROOF TEST
-const conn = await pool.getConnection();
-console.log("✅ MySQL connected to DB:", conn.config.database);
-conn.release();
+try{
+    const conn = await pool.getConnection();
+    console.log("✅ MySQL connected to DB:", conn.config.database);
+    conn.release();
+}catch (e){
+    console.log(e);
+}
 
 
 export default pool;
