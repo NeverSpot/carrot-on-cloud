@@ -11,9 +11,11 @@ const pool = mysql.createPool({
 
 
 try{
-    const conn = await pool.getConnection();
-    console.log("✅ MySQL connected to DB:", conn.config.database);
-    conn.release();
+    if (process.env.NODE_ENV !== "test") {
+        const conn = await pool.getConnection();
+        console.log("✅ MySQL connected to DB:", conn.config.database);
+        conn.release();
+    }
 }catch (e){
     console.log(e);
 }

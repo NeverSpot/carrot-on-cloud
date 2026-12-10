@@ -5,7 +5,9 @@
   "main": "index.js",
   "type": "module",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "start": "node backend/master.js",
+    "test": "node --test",
+    "bench": "node bench/rating.bench.js"
   },
   "repository": {
     "type": "git",

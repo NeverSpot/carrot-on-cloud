@@ -1,6 +1,32 @@
 # Carrot on Cloud
 
+[![ci](https://github.com/NeverSpot/carrot-on-cloud/actions/workflows/ci.yml/badge.svg)](https://github.com/NeverSpot/carrot-on-cloud/actions/workflows/ci.yml)
+
 Carrot on Cloud is a high-performance system consisting of a browser extension and a scalable backend designed to display real-time performance data and rating changes for Codeforces contests.
+
+## ✅ Tests and benchmarks
+
+```bash
+npm ci
+npm test                     # 26 tests, node --test, no database or network required
+node bench/rating.bench.js   # measured on this machine, median of 3 runs
+```
+
+The rating pipeline is the interesting part: the seed step is a convolution of the whole
+rating histogram with the Elo kernel, so cost depends on the rating range and not on the
+number of contestants. The benchmark compares that against the naive pairwise formulation.
+
+| contestants | FFT deltas + performance | FFT deltas | pairwise deltas | pairwise deltas + performance |
+| --- | --- | --- | --- | --- |
+| 1,000 | 15.9 ms | 8.9 ms | 368 ms | 4,755 ms |
+| 5,000 | 30.2 ms | 14.4 ms | 9,357 ms | 125,968 ms |
+| 10,000 | 51.5 ms | 12.8 ms | 36,937 ms | n/a |
+| 40,000 | 160.5 ms | 39.6 ms | n/a | n/a |
+
+Node v24.13.0, win32 x64, single core. Reproduce with `node bench/rating.bench.js 1000 5000`.
+The tests cover the FFT convolution against an O(n·m) reference, rank assignment with ties,
+the delta-sum invariant, the performance binary search, and the HTTP surface with an injected
+data layer.
 
 ## ❓ Why This Project Exists
 
