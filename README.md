@@ -1,10 +1,66 @@
 # Carrot on Cloud
 
-Carrot on Cloud centralizes Codeforces rating prediction to reduce API load by **40,000 times** and deliver **sub-second results during live contests**.
+Carrot on Cloud centralizes Codeforces rating prediction: instead of every browser fetching the whole
+standings and recomputing the contest for itself, one server computes it once per refresh window and
+hands each client only the rows it can see.
 
 A high-performance, cloud-native system that revolutionizes how Codeforces participants view real-time performance data and rating changes during contests.
 
 > **Credits**: Rating calculation algorithm reverse-engineered from the excellent [Carrot extension](https://github.com/meooow25/carrot) by meooow25.
+
+## 🍊 What this is
+
+An upgrade of [meooow25/carrot](https://github.com/meooow25/carrot), the client-side rating predictor.
+Carrot runs in the browser: every user downloads the full standings and runs the FFT over the whole
+contest to fill in one column of one page. Carrot on Cloud moves that computation to a server.
+
+- **One computation per contest.** Clients `POST /contest` with the handles they can actually see
+  (the extension scrapes them from the visible ranklist), and get back only those rows.
+- **Bounded refresh.** A live contest is recomputed at most once per 5 minutes, and never after the
+  data is 10 hours old (`contestNeedsRefresh` in `backend/db/db.js`).
+- **One worker at a time.** A `SET NX PX 120000` lock in Redis elects a single recomputation for a
+  contest; everyone else waits (bounded, see `backend/db/lock-wait.js`) instead of running the same
+  FFT again.
+- **Pre-contest ratings, pre-fetched.** Rating changes need each participant's rating *before* the
+  contest, so a cron (`backend/db/ruRunner.sh` -> `ru.js`) imports the whole `user.ratedList` into
+  MySQL at 18:00 IST, when no contest is running.
+
+  ```cron
+  0 18 * * * /home/ec2-user/carrot-on-cloud/backend/db/ruRunner.sh
+  ```
+
+### Measured on contest 1999 (Codeforces Round 964, Div. 4)
+
+| what a client transfers | bytes | vs standings |
+| --- | --- | --- |
+| full `contest.standings` payload, 15,960 rows | 13,245,298 | 1x |
+| the 100-handle slice this server returns | 12,157 | 1,090x smaller (99.91% less) |
+
+`curl -s -o st.json "https://codeforces.com/api/contest.standings?contestId=1999"; wc -c st.json`
+
+## ✅ Tests and benchmarks
+
+```bash
+npm ci
+npm test                     # 30 tests, node --test, no database or network required
+node bench/rating.bench.js   # median of 3 runs, this machine
+```
+
+The FFT is the reason one server can do this at all: a full recomputation of a 40,000-contestant
+contest takes 160 ms on one core, so recomputing once per contest beats every browser doing it
+independently. The benchmark compares the FFT seed against the pairwise formulation for reference.
+
+| contestants | FFT deltas + performance | FFT deltas | pairwise deltas | pairwise deltas + performance |
+| --- | --- | --- | --- | --- |
+| 1,000 | 15.9 ms | 8.9 ms | 368 ms | 4,755 ms |
+| 5,000 | 30.2 ms | 14.4 ms | 9,357 ms | 125,968 ms |
+| 10,000 | 51.5 ms | 12.8 ms | 36,937 ms | n/a |
+| 40,000 | 160.5 ms | 39.6 ms | n/a | n/a |
+
+Node v24.13.0, win32 x64, single core. Reproduce with `node bench/rating.bench.js 1000 5000`.
+The tests cover the FFT convolution against an O(n·m) reference, rank assignment with ties, the
+delta-sum invariant, the performance binary search, determinism, the HTTP surface with an injected
+data layer, and the lock waiter with a fake clock.
 
 ## 📊 The Problem with Existing Solutions
 
@@ -22,7 +78,7 @@ Consider a typical Codeforces Div 4 contest with **~40,000 participants**:
 | Metric | Original Carrot | Impact |
 |--------|----------------|---------|
 | **API Requests to CF** | 40,000 requests (one per user) | Massive server load on Codeforces |
-| **Data Transfer** | 40,000 × 40,000 = **1.6 billion** participant records | Extremely high bandwidth consumption |
+| **Data Transfer** | every user pulls the full standings (13.2 MB for 15,960 rows, measured on contest 1999) | ~40,000x the bytes this server sends |
 | **Client Computation** | Each user runs calculations independently | Browser performance degradation |
 | **Refresh Cost** | Full re-download + re-calculation | Poor user experience |
 

@@ -222,7 +222,6 @@ export default async function getDataForContest(contestId){
     await getUser(contestId)
     return await predict(contestants, true);
 }
-getDataForContest(2191);
 
 
 // const data=await getDateForContest(2176);
