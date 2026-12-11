@@ -62,3 +62,35 @@ export async function fetchOldRatings(contestId, deps = {}) {
   }
   return ratings;
 }
+
+async function defaultExecute(sql, params) {
+  const { default: pool } = await import("./db/mysql.js");
+  return pool.execute(sql, params);
+}
+
+/**
+ * Pick the rating source for a contest and return the ratings it can resolve.
+ *
+ * A finished contest is read from `contest.ratingChanges`; anything else (including a
+ * contest whose phase we could not read) comes from the rating table. When a finished
+ * contest has no usable ratingChanges — system tests still running, or the call itself
+ * failed — it falls back to the table rather than returning nobody's rating.
+ *
+ * @param {number} contestId
+ * @param {string | undefined} phase
+ * @param {string[]} handles
+ * @param {{ fetch?: typeof fetch, execute?: (sql: string, params: unknown[]) => Promise<unknown> }} deps
+ * @returns {Promise<Map<string, number>>}
+ */
+export async function resolveRatings(contestId, phase, handles, deps = {}) {
+  if (phase === "FINISHED") {
+    try {
+      const oldRatings = await fetchOldRatings(contestId, { fetch: deps.fetch });
+      if (oldRatings) return oldRatings;
+    } catch (err) {
+      // Unreachable API, timeout, HTML error page — the table is still a better answer
+      // than treating every participant as unrated.
+    }
+  }
+  return lookupRatings(handles, { execute: deps.execute ?? defaultExecute });
+}

@@ -98,3 +98,83 @@ test("fetchOldRatings requests contest.ratingChanges with the contest id", async
   await fetchOldRatings(1850, { fetch: fakeFetch });
   assert.match(called, /contest\.ratingChanges\?contestId=1850/);
 });
+
+import { resolveRatings } from "../backend/ratings.js";
+
+const tableRows = new Map([["alice", 1900], ["bob", 1500]]);
+
+test("resolveRatings uses ratingChanges when the contest is FINISHED", async () => {
+  const got = await resolveRatings(1234, "FINISHED", ["alice", "bob"], {
+    fetch: ok([{ handle: "alice", oldRating: 1900 }, { handle: "bob", oldRating: 1500 }]),
+    execute: fakeDb(tableRows).execute,
+  });
+  assert.equal(got.get("alice"), 1900);
+  assert.equal(got.get("bob"), 1500);
+});
+
+test("resolveRatings falls back to the table when ratingChanges fails", async () => {
+  const db = fakeDb(tableRows);
+  const got = await resolveRatings(1234, "FINISHED", ["alice", "bob"], {
+    fetch: async () => ({ json: async () => ({ status: "FAILED" }) }),
+    execute: db.execute,
+  });
+  assert.equal(got.get("alice"), 1900);
+  assert.equal(db.calls.length, 1);
+});
+
+test("resolveRatings falls back to the table when ratingChanges is empty", async () => {
+  const db = fakeDb(tableRows);
+  const got = await resolveRatings(1234, "FINISHED", ["alice"], {
+    fetch: ok([]),
+    execute: db.execute,
+  });
+  assert.equal(got.get("alice"), 1900);
+});
+
+test("resolveRatings falls back to the table when ratingChanges throws", async () => {
+  // The design says "if the call fails or returns nothing" — a network throw is a failure
+  // too, not just an API-level FAILED status.
+  const db = fakeDb(tableRows);
+  const got = await resolveRatings(1234, "FINISHED", ["alice"], {
+    fetch: async () => {
+      throw new Error("ETIMEDOUT");
+    },
+    execute: db.execute,
+  });
+  assert.equal(got.get("alice"), 1900);
+  assert.equal(db.calls.length, 1);
+});
+
+test("resolveRatings uses the table for a live contest, without calling ratingChanges", async () => {
+  let fetched = false;
+  const got = await resolveRatings(1234, "CODING", ["alice", "ghost"], {
+    fetch: async () => {
+      fetched = true;
+      return { json: async () => ({ status: "OK", result: [] }) };
+    },
+    execute: fakeDb(tableRows).execute,
+  });
+  assert.equal(fetched, false);
+  assert.equal(got.get("alice"), 1900);
+  assert.equal(got.has("ghost"), false);
+});
+
+test("resolveRatings also treats a missing phase as live", async () => {
+  const got = await resolveRatings(1234, undefined, ["alice"], {
+    fetch: async () => {
+      throw new Error("must not be called");
+    },
+    execute: fakeDb(tableRows).execute,
+  });
+  assert.equal(got.get("alice"), 1900);
+});
+
+test("resolveRatings survives an empty table for a live contest", async () => {
+  const got = await resolveRatings(1234, "CODING", ["alice"], {
+    fetch: async () => {
+      throw new Error("must not be called");
+    },
+    execute: fakeDb(new Map()).execute,
+  });
+  assert.equal(got.size, 0);
+});
