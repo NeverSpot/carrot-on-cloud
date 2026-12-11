@@ -1,43 +1,12 @@
 import "dotenv/config";
-import express from "express";
-import  cors from "cors";
+import createApp from "./app.js";
 import {queryContestResults} from "./db/db.js";
 
+// The only place the real data layer meets the HTTP surface. Tests build the
+// same app with a fake query, so the routes are covered without MySQL or Redis.
+const app = createApp({queryContestResults});
 
-
-const app = express();
-app.use(cors());
-
-
-app.use(express.json());
-
-app.get("/", (req, res) => {
-    res.status(200).json({
-        status: "ok",
-        message: "Server is working"
-    });
+app.listen(3000, () => {
+    console.log("Carrot on Cloud listening on port 3000");
 });
 
-app.post("/contest", async (req, res) => {
-
-    console.log("Request Received");
-    let { contestId, userList } = req.body;
-
-
-    userList = userList.map(u => u.trim());
-
-
-
-    try {
-        const data = await queryContestResults(contestId, userList);
-        res.json(data);
-    } catch (error) {
-        res.status(500).json({ error: "Internal server error" });
-    }
-
-    console.log("Response Sent!!!!!");
-});
-
-
-
-app.listen(3000);
