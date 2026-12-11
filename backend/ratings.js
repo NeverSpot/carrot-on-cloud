@@ -29,3 +29,36 @@ export async function lookupRatings(handles, { execute }) {
   }
   return ratings;
 }
+
+const DEFAULT_RATING = 1400;
+
+const RATING_CHANGES_URL = "https://codeforces.com/api/contest.ratingChanges";
+
+/**
+ * Read the rating each participant had before a finished contest.
+ *
+ * `oldRating` is the authoritative pre-contest value once Codeforces has applied the
+ * deltas; `user.ratedList` is not, because it has already moved on. An unrated participant
+ * comes back with `oldRating: 0`, which is the same 1400 the calculation assumes for an
+ * unrated user.
+ *
+ * @param {number} contestId
+ * @param {{ fetch?: typeof fetch }} deps
+ * @returns {Promise<Map<string, number> | null>} null when there is nothing usable, so the
+ *   caller can fall back to the rating table instead of pinning everyone to the default.
+ */
+export async function fetchOldRatings(contestId, deps = {}) {
+  const fetchFn = deps.fetch ?? fetch;
+  const res = await fetchFn(`${RATING_CHANGES_URL}?contestId=${contestId}`);
+  const data = await res.json();
+  if (data?.status !== "OK" || !Array.isArray(data.result) || data.result.length === 0) {
+    return null;
+  }
+
+  const ratings = new Map();
+  for (const row of data.result) {
+    const rating = row.oldRating;
+    ratings.set(row.handle, typeof rating === "number" && rating > 0 ? rating : DEFAULT_RATING);
+  }
+  return ratings;
+}

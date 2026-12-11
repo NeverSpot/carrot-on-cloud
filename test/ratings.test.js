@@ -54,3 +54,47 @@ test("lookupRatings issues no query for an empty handle list", async () => {
 test("CHUNK_SIZE is 1000", () => {
   assert.equal(CHUNK_SIZE, 1000);
 });
+
+import { fetchOldRatings } from "../backend/ratings.js";
+
+const ok = (result) => async () => ({ json: async () => ({ status: "OK", result }) });
+
+test("fetchOldRatings maps oldRating per handle", async () => {
+  const fakeFetch = ok([
+    { handle: "alice", oldRating: 1900, newRating: 1940 },
+    { handle: "bob", oldRating: 1500, newRating: 1470 },
+  ]);
+  const got = await fetchOldRatings(1234, { fetch: fakeFetch });
+  assert.deepEqual([...got.entries()].sort(), [["alice", 1900], ["bob", 1500]]);
+});
+
+test("fetchOldRatings turns oldRating 0 and non-numbers into 1400", async () => {
+  const fakeFetch = ok([
+    { handle: "newbie", oldRating: 0 },
+    { handle: "weird", oldRating: null },
+    { handle: "rated", oldRating: 2100 },
+  ]);
+  const got = await fetchOldRatings(1234, { fetch: fakeFetch });
+  assert.equal(got.get("newbie"), 1400);
+  assert.equal(got.get("weird"), 1400);
+  assert.equal(got.get("rated"), 2100);
+});
+
+test("fetchOldRatings returns null when the API is not OK", async () => {
+  const fakeFetch = async () => ({ json: async () => ({ status: "FAILED", comment: "not found" }) });
+  assert.equal(await fetchOldRatings(99999, { fetch: fakeFetch }), null);
+});
+
+test("fetchOldRatings returns null on an empty result", async () => {
+  assert.equal(await fetchOldRatings(1234, { fetch: ok([]) }), null);
+});
+
+test("fetchOldRatings requests contest.ratingChanges with the contest id", async () => {
+  let called = "";
+  const fakeFetch = async (url) => {
+    called = String(url);
+    return { json: async () => ({ status: "OK", result: [] }) };
+  };
+  await fetchOldRatings(1850, { fetch: fakeFetch });
+  assert.match(called, /contest\.ratingChanges\?contestId=1850/);
+});
