@@ -1,11 +1,15 @@
 import "dotenv/config";
 import mysql from "mysql2/promise";
 
-console.log("DB_HOST:", process.env.DB_HOST);
-console.log("DB_USER:", process.env.DB_USER);
-console.log("DB_PORT:", process.env.DB_PORT);
-console.log("DB_NAME:", process.env.DB_NAME);
-console.log("Password exists:", !!process.env.DB_PASSWORD);
+const isTest = process.env.NODE_ENV === "test";
+
+if (!isTest) {
+    console.log("DB_HOST:", process.env.DB_HOST);
+    console.log("DB_USER:", process.env.DB_USER);
+    console.log("DB_PORT:", process.env.DB_PORT);
+    console.log("DB_NAME:", process.env.DB_NAME);
+    console.log("Password exists:", !!process.env.DB_PASSWORD);
+}
 
 const pool = mysql.createPool({
     host: process.env.DB_HOST,          // your database host
@@ -16,12 +20,17 @@ const pool = mysql.createPool({
 });
 
 
-try{
-    const conn = await pool.getConnection();
-    console.log("✅ MySQL connected to DB:", conn.config.database);
-    conn.release();
-}catch (e){
-    console.log(e);
+// The pool connects lazily, so under test there is nothing to probe: an eager
+// connection would open a socket, fail on CI, and keep the process alive after
+// the tests finish.
+if (!isTest) {
+    try{
+        const conn = await pool.getConnection();
+        console.log("✅ MySQL connected to DB:", conn.config.database);
+        conn.release();
+    }catch (e){
+        console.log(e);
+    }
 }
 
 
