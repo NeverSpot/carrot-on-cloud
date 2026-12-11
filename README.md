@@ -35,7 +35,7 @@ Consider a typical Codeforces Div 4 contest with **~40,000 participants**:
 
 ## 🏗️ System Architecture
 
-#$# High-Level Architecture
+### High-Level Architecture
 
 ![Contest processing flow](carrot.svg)
 
@@ -225,13 +225,18 @@ return rowsFromMySQL(contestId, userList);   // only the requested handles
 3. Every other request calls `waitForLock()` — at most 60 polls, 1 second apart. When the lock clears, or the budget runs out, it reads MySQL.
 4. The response contains only the handles the client asked for: `SELECT ... WHERE contest_id = ? AND handle IN (...)`.
 
-**Pre-contest ratings.** A live standings page does not carry ratings, so `backend/db/ruRunner.sh` runs on cron at 18:00 IST — when no contest is running — and streams the whole `user.ratedList` into `carrot.ratingtable`. Nothing in the request path waits on the Codeforces API for a rating.
+**Pre-contest ratings.** A live standings page carries no ratings, and the Elo calculation needs the rating each user had *before* the contest. Two sources, picked per contest by `resolveRatings` in `backend/ratings.js`:
+
+- **Finished contest** — `contest.ratingChanges`, whose `oldRating` is authoritative once Codeforces has applied the deltas. An unrated participant's `oldRating` is 0, which maps to the 1400 default. When the API has not published the changes yet (system tests still running, or the call fails), it falls back to the table below rather than treating everyone as unrated.
+- **Live contest** — `carrot.ratingtable`, filled by `backend/db/ruRunner.sh` on cron at 18:00 IST, when no contest is running. Nothing in the request path waits on the Codeforces API for a rating.
+
+The read is batched — 1,000 handles per `SELECT ... WHERE handle IN (...)` — so a 40,000-participant contest costs ~40 queries instead of one per contestant. A handle the table does not know (registered after the import) keeps `rating = null`: it shows as unrated and is computed at the 1400 default, exactly as Codeforces treats it.
 
 ```cron
 0 18 * * * /home/ec2-user/carrot-on-cloud/backend/db/ruRunner.sh
 ```
 
-**Tests** — `npm test`, which is `node --test`. No MySQL, no Redis, no network:
+**Tests** — `npm test`, which is `node --test`. 49 tests. No MySQL, no Redis, no network:
 
 | File | Covers |
 |---|---|
@@ -240,8 +245,12 @@ return rowsFromMySQL(contestId, userList);   // only the requested handles
 | `test/rating.test.js` | ties, unrated defaults, delta ordering, the sum-to-zero adjustment, performance inversion, determinism, 2,000-contestant contests |
 | `test/app.test.js` | the HTTP surface with an injected data layer, CORS preflight, the 500 envelope |
 | `test/lock-wait.test.js` | all four lock-waiter outcomes, driven by a fake clock |
+| `test/ratings.test.js` | both rating sources, the `oldRating` 0/non-number default, chunking 2,500 handles into 3 queries, every fallback path, and a differential check that the batched read matches a per-handle one |
+| `test/cal-wiring.test.js` | `getUser` assigning real ratings, and the unrated default surviving an empty table |
 
 `npm run bench` prints the FFT path against the naive O(N²) formulation from 1k to 40k contestants.
+
+CI runs that suite on Node 20 and 22 for every push and pull request (`.github/workflows/ci.yml`).
 
 ---
 
@@ -274,7 +283,7 @@ return rowsFromMySQL(contestId, userList);   // only the requested handles
 
 4. **Run the tests**:
    ```bash
-   npm test           # 30 tests, no database needed
+   npm test           # 49 tests, no database needed
    ```
 
 ### Frontend Setup
@@ -292,7 +301,7 @@ return rowsFromMySQL(contestId, userList);   // only the requested handles
 ✅ **One** Codeforces download per contest per 5-minute window, not one per viewer  
 ✅ **99.9% smaller responses** — 12,157 B for 100 handles instead of a 13.2 MB standings payload  
 ✅ **No client-side computation** — the FFT runs once, on the server  
-✅ **30 tests** covering the algorithm, the HTTP surface and the lock, runnable without MySQL or Redis  
+✅ **49 tests** covering the algorithm, both rating sources, the HTTP surface and the lock, runnable without MySQL or Redis  
 ✅ **Bounded failure** — a dead lock holder degrades to slightly stale rows, never a hung request
 
 By centralizing data fetching and computation while using the same proven FFT algorithm from the original Carrot, we've built a system that scales efficiently while providing a superior user experience.
