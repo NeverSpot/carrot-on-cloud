@@ -32,6 +32,9 @@ test("lookupRatings chunks 2500 handles into 3 queries of at most 1000", async (
 
   assert.equal(db.calls.length, 3);
   assert.deepEqual(db.calls.map((c) => c.params.length), [1000, 1000, 500]);
+  for (const c of db.calls) {
+    assert.equal((c.sql.match(/\?/g) || []).length, c.params.length, "placeholder count must equal param count");
+  }
   assert.equal(got.size, 2500);
   assert.equal(got.get("u2499"), 800 + (2499 % 2600));
 });
@@ -177,4 +180,73 @@ test("resolveRatings survives an empty table for a live contest", async () => {
     execute: fakeDb(new Map()).execute,
   });
   assert.equal(got.size, 0);
+});
+
+// --- findings from the review pass, 2026-12-11 ---
+// A finished contest's ratingChanges omits out-of-competition participants entirely:
+// measured on contest 2169, 499 of 9175 standings handles have no row (maspy, StarSilk,
+// KrK, Sugar_fan...). Those users must be topped up from the table, not defaulted to 1400.
+
+test("resolveRatings tops up finished ratings the API omits", async () => {
+  const db = fakeDb(new Map([["ooc", 2800]]));
+  const got = await resolveRatings(2169, "FINISHED", ["alice", "ooc"], {
+    fetch: ok([{ handle: "alice", oldRating: 1900 }]),
+    execute: db.execute,
+  });
+  assert.equal(got.get("alice"), 1900);
+  assert.equal(got.get("ooc"), 2800);
+  assert.equal(db.calls.length, 1);
+  assert.deepEqual(db.calls[0].params, ["ooc"], "only the missing handle is looked up");
+});
+
+test("resolveRatings asks the table for nothing when ratingChanges covers every handle", async () => {
+  const db = fakeDb(new Map([["alice", 1900]]));
+  const got = await resolveRatings(2169, "FINISHED", ["alice"], {
+    fetch: ok([{ handle: "alice", oldRating: 1900 }]),
+    execute: db.execute,
+  });
+  assert.equal(got.get("alice"), 1900);
+  assert.equal(db.calls.length, 0);
+});
+
+test("fetchOldRatings keeps a negative oldRating (Codeforces allows ratings below zero)", async () => {
+  const got = await fetchOldRatings(2176, { fetch: ok([{ handle: "Sqrt_-1", oldRating: -26 }]) });
+  assert.equal(got.get("Sqrt_-1"), -26);
+});
+
+test("fetchOldRatings bounds the request with a timeout signal", async () => {
+  let opts;
+  const fakeFetch = async (url, o) => {
+    opts = o;
+    return { json: async () => ({ status: "OK", result: [] }) };
+  };
+  await fetchOldRatings(1, { fetch: fakeFetch });
+  assert.ok(opts && opts.signal instanceof AbortSignal, "fetch must be given an AbortSignal");
+});
+
+test("lookupRatings coerces a string rating from the driver to a number", async () => {
+  const got = await lookupRatings(["alice"], {
+    execute: async () => [[{ handle: "alice", rating: "1900" }], []],
+  });
+  assert.strictEqual(got.get("alice"), 1900);
+});
+
+test("lookupRatings skips a non-numeric rating instead of poisoning the map", async () => {
+  const got = await lookupRatings(["alice", "bad"], {
+    execute: async () => [[{ handle: "alice", rating: "1900" }, { handle: "bad", rating: null }], []],
+  });
+  assert.strictEqual(got.get("alice"), 1900);
+  assert.equal(got.has("bad"), false);
+});
+
+test("resolveRatings degrades to an empty map when the table query fails", async () => {
+  const got = await resolveRatings(1234, "CODING", ["alice"], {
+    fetch: async () => {
+      throw new Error("must not be called");
+    },
+    execute: async () => {
+      throw Object.assign(new Error("Table 'carrot.ratingtable' doesn't exist"), { code: "ER_NO_SUCH_TABLE" });
+    },
+  });
+  assert.equal(got.size, 0, "a broken read must not 500 the request");
 });

@@ -227,16 +227,16 @@ return rowsFromMySQL(contestId, userList);   // only the requested handles
 
 **Pre-contest ratings.** A live standings page carries no ratings, and the Elo calculation needs the rating each user had *before* the contest. Two sources, picked per contest by `resolveRatings` in `backend/ratings.js`:
 
-- **Finished contest** — `contest.ratingChanges`, whose `oldRating` is authoritative once Codeforces has applied the deltas. An unrated participant's `oldRating` is 0, which maps to the 1400 default. When the API has not published the changes yet (system tests still running, or the call fails), it falls back to the table below rather than treating everyone as unrated.
-- **Live contest** — `carrot.ratingtable`, filled by `backend/db/ruRunner.sh` on cron at 18:00 IST, when no contest is running. Nothing in the request path waits on the Codeforces API for a rating.
+- **Finished contest** — `contest.ratingChanges`, whose `oldRating` is authoritative once Codeforces has applied the deltas. An unrated participant's `oldRating` is 0, which maps to the 1400 default, and a negative rating is kept as-is (Codeforces allows it). When the API has not published the changes yet (system tests still running, or the call fails), it falls back to the table below rather than treating everyone as unrated. Out-of-competition participants — a Div-1 user in a Div-2 round — have **no rating change at all**, so they are topped up from the table, which is exact for them because the contest did not move their rating. Measured on contest 2169 (Educational Round 184): 499 of 9,175 standings handles, starting at rank 1.
+- **Live contest** — `carrot.ratingtable`, filled by `backend/db/ruRunner.sh` on cron at 18:00 IST, when no contest is running. Nothing in the live request path waits on the Codeforces API for a rating.
 
-The read is batched — 1,000 handles per `SELECT ... WHERE handle IN (...)` — so a 40,000-participant contest costs ~40 queries instead of one per contestant. A handle the table does not know (registered after the import) keeps `rating = null`: it shows as unrated and is computed at the 1400 default, exactly as Codeforces treats it.
+The read is batched — 1,000 handles per `SELECT ... WHERE handle IN (...)` — so a 40,000-participant contest costs ~40 queries instead of one per contestant. A handle the table does not know (registered after the import) keeps `rating = null`: it shows as unrated and is computed at the 1400 default, exactly as Codeforces treats it. If the table read itself fails — missing table, permissions, a blip — the request still serves: those contestants fall back to the 1400 default instead of returning a 500.
 
 ```cron
 0 18 * * * /home/ec2-user/carrot-on-cloud/backend/db/ruRunner.sh
 ```
 
-**Tests** — `npm test`, which is `node --test`. 49 tests. No MySQL, no Redis, no network:
+**Tests** — `npm test`, which is `node --test`. 57 tests. No MySQL, no Redis, no network:
 
 | File | Covers |
 |---|---|
@@ -283,7 +283,7 @@ CI runs that suite on Node 20 and 22 for every push and pull request (`.github/w
 
 4. **Run the tests**:
    ```bash
-   npm test           # 49 tests, no database needed
+   npm test           # 57 tests, no database needed
    ```
 
 ### Frontend Setup
@@ -301,7 +301,7 @@ CI runs that suite on Node 20 and 22 for every push and pull request (`.github/w
 ✅ **One** Codeforces download per contest per 5-minute window, not one per viewer  
 ✅ **99.9% smaller responses** — 12,157 B for 100 handles instead of a 13.2 MB standings payload  
 ✅ **No client-side computation** — the FFT runs once, on the server  
-✅ **49 tests** covering the algorithm, both rating sources, the HTTP surface and the lock, runnable without MySQL or Redis  
+✅ **57 tests** covering the algorithm, both rating sources, the HTTP surface and the lock, runnable without MySQL or Redis  
 ✅ **Bounded failure** — a dead lock holder degrades to slightly stale rows, never a hung request
 
 By centralizing data fetching and computation while using the same proven FFT algorithm from the original Carrot, we've built a system that scales efficiently while providing a superior user experience.

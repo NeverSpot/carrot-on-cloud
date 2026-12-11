@@ -10,7 +10,7 @@
 
 export const CHUNK_SIZE = 1000;
 
-const LOOKUP_SQL = "SELECT handle, rating FROM carrot.ratingtable WHERE handle IN";
+const LOOKUP_SQL = "SELECT handle, rating FROM ratingtable WHERE handle IN";
 
 /**
  * Batch-read ratings for the given handles.
@@ -25,7 +25,13 @@ export async function lookupRatings(handles, { execute }) {
     const chunk = handles.slice(i, i + CHUNK_SIZE);
     const placeholders = chunk.map(() => "?").join(", ");
     const [rows] = await execute(`${LOOKUP_SQL} (${placeholders})`, chunk);
-    for (const row of rows) ratings.set(row.handle, row.rating);
+    for (const row of rows) {
+      // mysql2 hands back a string for a DECIMAL column, and a string rating would land in
+      // the kernel's counts[] array as a named property instead of an index — silently wrong
+      // seeds and deltas, no throw. Coerce, and drop anything that is not a number.
+      const rating = Number(row.rating);
+      if (Number.isFinite(rating) && rating !== 0) ratings.set(row.handle, rating);
+    }
   }
   return ratings;
 }
@@ -49,7 +55,12 @@ const RATING_CHANGES_URL = "https://codeforces.com/api/contest.ratingChanges";
  */
 export async function fetchOldRatings(contestId, deps = {}) {
   const fetchFn = deps.fetch ?? fetch;
-  const res = await fetchFn(`${RATING_CHANGES_URL}?contestId=${contestId}`);
+  // Bounded, because this runs while the per-contest Redis lock is held (PX 120000 in
+  // db/db.js). Undici's default is ~300s, which would outlive the lock, let a second
+  // request start a concurrent recompute, and let the first holder delete its lock.
+  const res = await fetchFn(`${RATING_CHANGES_URL}?contestId=${contestId}`, {
+    signal: AbortSignal.timeout(10_000),
+  });
   const data = await res.json();
   if (data?.status !== "OK" || !Array.isArray(data.result) || data.result.length === 0) {
     return null;
@@ -58,7 +69,9 @@ export async function fetchOldRatings(contestId, deps = {}) {
   const ratings = new Map();
   for (const row of data.result) {
     const rating = row.oldRating;
-    ratings.set(row.handle, typeof rating === "number" && rating > 0 ? rating : DEFAULT_RATING);
+    // 0 means "never rated" and maps to the default; a negative rating is legitimate
+    // (Codeforces allows down to -500, and the kernel has MIN_RATING_LIMIT = -500).
+    ratings.set(row.handle, typeof rating === "number" && rating !== 0 ? rating : DEFAULT_RATING);
   }
   return ratings;
 }
@@ -83,14 +96,40 @@ async function defaultExecute(sql, params) {
  * @returns {Promise<Map<string, number>>}
  */
 export async function resolveRatings(contestId, phase, handles, deps = {}) {
+  const execute = deps.execute ?? defaultExecute;
+
   if (phase === "FINISHED") {
     try {
       const oldRatings = await fetchOldRatings(contestId, { fetch: deps.fetch });
-      if (oldRatings) return oldRatings;
-    } catch (err) {
+      if (oldRatings) {
+        // ratingChanges omits out-of-competition participants entirely — measured on
+        // contest 2169: 499 of 9,175 standings handles, starting with the top of the board
+        // (maspy, StarSilk, KrK). A handle with no rating change was untouched by this
+        // contest, so its current table rating *is* its pre-contest rating.
+        const missing = handles.filter((handle) => !oldRatings.has(handle));
+        if (missing.length) {
+          for (const [handle, rating] of await safeLookup(missing, execute)) {
+            oldRatings.set(handle, rating);
+          }
+        }
+        return oldRatings;
+      }
+    } catch {
       // Unreachable API, timeout, HTML error page — the table is still a better answer
       // than treating every participant as unrated.
     }
   }
-  return lookupRatings(handles, { execute: deps.execute ?? defaultExecute });
+
+  return safeLookup(handles, execute);
+}
+
+async function safeLookup(handles, execute) {
+  try {
+    return await lookupRatings(handles, { execute });
+  } catch (err) {
+    // A missing or renamed table, a permissions error, a transient blip: none of these may
+    // take the request down. Contestants fall back to the 1400 default and still serve.
+    console.warn(`ratingtable lookup failed for ${handles.length} handles: ${err.message}`);
+    return new Map();
+  }
 }

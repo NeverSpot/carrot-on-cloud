@@ -54,11 +54,22 @@ resolveRatings(contestId, phase, handles, deps = {}) -> Map<handle, rating>
 ```
 
 - `phase === "FINISHED"`: one `GET contest.ratingChanges`. Map `oldRating` per handle; a
-  non-number or `0` becomes 1400. If the call fails or returns nothing (system tests still
-  running), fall through to the table lookup rather than pinning everyone to 1400.
+  non-number or `0` becomes 1400 (a negative rating is kept — Codeforces allows below zero).
+  If the call fails or returns nothing (system tests still running), fall through to the
+  table lookup rather than pinning everyone to 1400.
+- **Out-of-competition top-up (added after review, measured on contest 2169):**
+  `ratingChanges` omits participants who earned no rating change — a Div-1 user in a Div-2
+  round. On contest 2169 that is 499 of 9,175 standings handles, starting at rank 1. Handles
+  missing from the returned map are looked up in the table, which is exact for them: the
+  contest did not move their rating, so their current table rating is the pre-contest one.
 - Otherwise (live): chunk `handles` at 1,000 and run
   `SELECT handle, rating FROM ratingtable WHERE handle IN (...)`. Handles missing from the
-  result become 1400.
+  result become 1400. `Number()` the column (a DECIMAL arrives as a string and would land in
+  the kernel's `counts[]` as a named property) and skip anything non-finite or `0`.
+- **Bounded failure:** any error from the table read degrades to an empty map plus one
+  `console.warn`, so a missing table or a blip serves 1400-default rows instead of a 500.
+  The `ratingChanges` request carries `AbortSignal.timeout(10_000)` because it runs inside
+  the per-contest Redis lock (`PX 120000`); an unbounded fetch could outlive the lock.
 - `deps` carries `{ fetch, execute }`. Both default lazily — `fetch` from the global,
   `execute` from a dynamic `import("./db/mysql.js")` — so a test that injects fakes never
   loads `mysql2` and never opens a socket.
