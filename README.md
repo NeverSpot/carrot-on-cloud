@@ -23,6 +23,10 @@ Carrot on Cloud moves that computation to a server.
   `user.ratedList` into MySQL at 18:00 IST, when no contest is running. Live ranking tables then
   never block on a rate-limited CF call mid-contest.
 
+  ```cron
+  0 18 * * * /home/ec2-user/carrot-on-cloud/backend/db/ruRunner.sh
+  ```
+
 ### Measured on contest 1999 (Codeforces Round 964, Div. 4)
 
 | what a client transfers | bytes | vs standings |
