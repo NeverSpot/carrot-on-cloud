@@ -185,7 +185,6 @@ export class RatingCalculator {
 
 
 // new Code written by me
-let contestants=[];
 async function getUser(contestID){
     const standings=await fetch(` https://codeforces.com/api/contest.standings?contestId=${contestID}`);
     const data=await standings.json();
@@ -193,6 +192,9 @@ async function getUser(contestID){
     const result=data["result"];
 
     const rows=await result["rows"];
+    // Per call, not module-level: a shared array made the second contest in the
+    // same process a superset of the first.
+    const contestants=[];
     for(const user of rows){
         const c=new Contestant(
             user["party"]["members"][0]["handle"],
@@ -201,7 +203,6 @@ async function getUser(contestID){
         );
         contestants.push(c);
     }
-    let contestEnded=result["contest"]["phase"];
 
 
 
@@ -213,16 +214,17 @@ async function getUser(contestID){
         // user.rating=rating[user.handle];
         user.effectiveRating = user.rating == null ? DEFAULT_RATING : user.rating;
     }
+
+    return contestants;
 }
 
 
 
 // Main function to use
 export default async function getDataForContest(contestId){
-    await getUser(contestId)
+    const contestants = await getUser(contestId);
     return await predict(contestants, true);
 }
-getDataForContest(2191);
 
 
 // const data=await getDateForContest(2176);
