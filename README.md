@@ -4,17 +4,45 @@
 
 Carrot on Cloud is a high-performance system consisting of a browser extension and a scalable backend designed to display real-time performance data and rating changes for Codeforces contests.
 
+## 🍊 What this is
+
+An upgrade of [meooow25/carrot](https://github.com/meooow25/carrot), the client-side Codeforces
+rating predictor. Carrot runs in the browser: every user downloads the full standings and runs
+the FFT over the whole contest to fill in one column of one page.
+
+Carrot on Cloud moves that computation to a server.
+
+- **One computation per contest.** Clients `POST /contest` with the handles they can actually
+  see, and get back only those rows. The full standings never leave the server.
+- **Bounded refresh.** A live contest is recomputed at most once per 5 minutes, and never after
+  the data is 10 hours old (`contestNeedsRefresh` in `backend/db/db.js`).
+- **One worker at a time.** A `SET NX PX 120000` lock in Redis elects a single recomputation for
+  a contest; everyone else waits instead of running the same FFT again.
+- **Pre-contest ratings, pre-fetched.** Rating changes need each participant's rating *before*
+  the contest, so a cron (`backend/db/ruRunner.sh` -> `ru.js`) imports the whole
+  `user.ratedList` into MySQL at 18:00 IST, when no contest is running. Live ranking tables then
+  never block on a rate-limited CF call mid-contest.
+
+### Measured on contest 1999 (Codeforces Round 964, Div. 4)
+
+| what a client transfers | bytes | vs standings |
+| --- | --- | --- |
+| full `contest.standings` payload, 15,960 rows | 13,245,298 | 1x |
+| the 100-handle slice this server returns | 12,157 | 1,090x smaller (99.91% less) |
+
+`curl -s -o st.json "https://codeforces.com/api/contest.standings?contestId=1999"; wc -c st.json`
+
 ## ✅ Tests and benchmarks
 
 ```bash
 npm ci
 npm test                     # 26 tests, node --test, no database or network required
-node bench/rating.bench.js   # measured on this machine, median of 3 runs
+node bench/rating.bench.js   # median of 3 runs, this machine
 ```
 
-The rating pipeline is the interesting part: the seed step is a convolution of the whole
-rating histogram with the Elo kernel, so cost depends on the rating range and not on the
-number of contestants. The benchmark compares that against the naive pairwise formulation.
+The FFT is the reason one server can do this at all: a full recomputation of a 40,000-contestant
+contest takes 160 ms on one core, so recomputing once per contest beats every browser doing it
+independently. The benchmark compares the FFT seed against the pairwise formulation for reference.
 
 | contestants | FFT deltas + performance | FFT deltas | pairwise deltas | pairwise deltas + performance |
 | --- | --- | --- | --- | --- |
@@ -24,9 +52,9 @@ number of contestants. The benchmark compares that against the naive pairwise fo
 | 40,000 | 160.5 ms | 39.6 ms | n/a | n/a |
 
 Node v24.13.0, win32 x64, single core. Reproduce with `node bench/rating.bench.js 1000 5000`.
-The tests cover the FFT convolution against an O(n·m) reference, rank assignment with ties,
-the delta-sum invariant, the performance binary search, and the HTTP surface with an injected
-data layer.
+The tests cover the FFT convolution against an O(n·m) reference, rank assignment with ties, the
+delta-sum invariant, the performance binary search, and the HTTP surface with an injected data
+layer.
 
 ## ❓ Why This Project Exists
 
