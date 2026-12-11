@@ -184,9 +184,12 @@ export class RatingCalculator {
 
 
 
+import { resolveRatings } from './ratings.js';
+
 // new Code written by me
-async function getUser(contestID){
-    const standings=await fetch(` https://codeforces.com/api/contest.standings?contestId=${contestID}`);
+export async function getUser(contestID, deps = {}){
+    const fetchFn = deps.fetch ?? fetch;
+    const standings=await fetchFn(` https://codeforces.com/api/contest.standings?contestId=${contestID}`);
     const data=await standings.json();
 
     const result=data["result"];
@@ -204,14 +207,13 @@ async function getUser(contestID){
         contestants.push(c);
     }
 
-
-
-
-    // finding rating for each user
+    // finding rating for each user: a finished contest reads oldRating from
+    // contest.ratingChanges, a live one reads the 18:00 IST ratingtable import.
+    const phase = data?.result?.contest?.phase;
+    const ratings = await resolveRatings(contestID, phase, contestants.map((c) => c.handle), deps);
     for(const user of contestants){
 
-        // fetch user rating using mysqkl
-        // user.rating=rating[user.handle];
+        user.rating = ratings.get(user.handle) ?? null;
         user.effectiveRating = user.rating == null ? DEFAULT_RATING : user.rating;
     }
 
