@@ -1,6 +1,7 @@
 import pool from "./mysql.js";
 import getDateForContest from "../cal.js";
 import redis from "./redis.js";
+import { waitForLock, DEFAULT_LOCK_TRIES, DEFAULT_POLL_MS } from "./lock-wait.js";
 
 async function sleep(ms){
     return new Promise(resolve => setTimeout(resolve,ms));
@@ -80,8 +81,6 @@ export async function queryContestResults(contestID, userList) {
     if (await contestNeedsRefresh(contestID)){
 
         const lockKey = `lock:contest:${contestID}`;
-        const sleep = ms => new Promise(r => setTimeout(r, ms));
-
 
         const acquired = await redis.set(lockKey, "1", {
             NX: true,
@@ -94,9 +93,14 @@ export async function queryContestResults(contestID, userList) {
             } finally {
                 await redis.del(lockKey);
             }
-        }else {
-            while ((await redis.get(lockKey)) === "1") {
-                await sleep(1000);
+        } else {
+            // Someone else is recomputing. Wait, but not forever: a holder that
+            // died, or a Redis that stopped answering, must not hang the request.
+            const released = await waitForLock(redis, lockKey);
+            if (!released) {
+                console.warn(
+                    `[contest ${contestID}] lock still held after ${(DEFAULT_LOCK_TRIES * DEFAULT_POLL_MS) / 1000}s; serving stored rows`
+                );
             }
         }
     }

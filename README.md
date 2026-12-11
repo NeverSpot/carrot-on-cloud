@@ -40,7 +40,7 @@ Carrot on Cloud moves that computation to a server.
 
 ```bash
 npm ci
-npm test                     # 26 tests, node --test, no database or network required
+npm test                     # 30 tests, node --test, no database or network required
 node bench/rating.bench.js   # median of 3 runs, this machine
 ```
 
